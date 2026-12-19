@@ -24,6 +24,7 @@ export default function App() {
   const [activeChatId, setActiveChatId] = useState(() => chats[0].id);
   const [question, setQuestion] = useState('');
   const [sending, setSending] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const chatEndRef = useRef(null);
 
   const activeChat = chats.find((c) => c.id === activeChatId) || chats[0];
@@ -127,6 +128,30 @@ export default function App() {
     }
   }
 
+  async function handleDownloadResume() {
+    if (downloading) return;
+    setDownloading(true);
+    try {
+      const res = await fetch(`${API_BASE}/resume/download`);
+      if (!res.ok) {
+        throw new Error(`Download failed (${res.status})`);
+      }
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'Aditya_Srivastav_Resume.pdf';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch {
+      alert('Could not download resume. Please verify the backend server is running.');
+    } finally {
+      setDownloading(false);
+    }
+  }
+
   function handleSubmit(e) {
     e.preventDefault();
     sendQuestion(question);
@@ -162,13 +187,14 @@ export default function App() {
         </div>
 
         <div className="sidebar-bottom">
-          <a
-            href={`${API_BASE}/resume/download`}
-            download="Aditya_Srivastav_Resume.pdf"
+          <button
+            type="button"
+            onClick={handleDownloadResume}
+            disabled={downloading}
             className="download-resume-btn"
           >
-            <span>Download Resume (PDF)</span>
-          </a>
+            <span>{downloading ? 'Downloading...' : 'Download Resume (PDF)'}</span>
+          </button>
         </div>
       </aside>
 
