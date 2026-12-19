@@ -9,45 +9,36 @@ const SUGGESTED_QUESTIONS = [
   'What is your educational background?',
 ];
 
-export default function App() {
-  const [resume, setResume] = useState(null);
-  const [loadingResume, setLoadingResume] = useState(true);
-  const [resumeError, setResumeError] = useState('');
+function createEmptyChat() {
+  return {
+    id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()),
+    title: 'New Chat',
+    messages: [],
+  };
+}
 
-  const [messages, setMessages] = useState([
-    {
-      role: 'assistant',
-      content:
-        "Hi! I'm an AI assistant representing this candidate. Ask me anything about their experience, skills, projects, or education.",
-    },
-  ]);
+export default function App() {
+  const [backendOnline, setBackendOnline] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [chats, setChats] = useState(() => [createEmptyChat()]);
+  const [activeChatId, setActiveChatId] = useState(() => chats[0].id);
   const [question, setQuestion] = useState('');
   const [sending, setSending] = useState(false);
   const chatEndRef = useRef(null);
 
+  const activeChat = chats.find((c) => c.id === activeChatId) || chats[0];
+
   useEffect(() => {
     let active = true;
-    async function loadResume() {
+    async function checkBackend() {
       try {
-        setLoadingResume(true);
-        setResumeError('');
-        const res = await fetch(`${API_BASE}/resume`);
-        if (!res.ok) {
-          throw new Error(`Backend returned ${res.status}`);
-        }
-        const data = await res.json();
-        if (active) setResume(data);
-      } catch (err) {
-        if (active) {
-          setResumeError(
-            `Could not load candidate profile from ${API_BASE}. Make sure the FastAPI backend is running.`
-          );
-        }
-      } finally {
-        if (active) setLoadingResume(false);
+        const res = await fetch(`${API_BASE}/`);
+        if (active) setBackendOnline(res.ok);
+      } catch {
+        if (active) setBackendOnline(false);
       }
     }
-    loadResume();
+    checkBackend();
     return () => {
       active = false;
     };
@@ -55,13 +46,33 @@ export default function App() {
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, sending]);
+  }, [activeChat?.messages, sending]);
+
+  function handleNewChat() {
+    if (sending) return;
+    const next = createEmptyChat();
+    setChats((prev) => [next, ...prev]);
+    setActiveChatId(next.id);
+    setQuestion('');
+  }
 
   async function sendQuestion(text) {
     const trimmed = text.trim();
     if (!trimmed || sending) return;
 
-    setMessages((prev) => [...prev, { role: 'user', content: trimmed }]);
+    const targetId = activeChat.id;
+
+    setChats((prev) =>
+      prev.map((c) => {
+        if (c.id !== targetId) return c;
+        const isFirst = c.messages.length === 0;
+        return {
+          ...c,
+          title: isFirst ? trimmed.slice(0, 34) + (trimmed.length > 34 ? '...' : '') : c.title,
+          messages: [...c.messages, { role: 'user', content: trimmed }],
+        };
+      })
+    );
     setQuestion('');
     setSending(true);
 
@@ -75,22 +86,42 @@ export default function App() {
         throw new Error(`Backend returned ${res.status}`);
       }
       const data = await res.json();
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: 'assistant',
-          content: data.answer || 'No response received from backend.',
-        },
-      ]);
-    } catch (err) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: 'assistant',
-          content:
-            'Sorry, I could not reach the backend server. Please verify the FastAPI server is running.',
-        },
-      ]);
+      setBackendOnline(true);
+      setChats((prev) =>
+        prev.map((c) =>
+          c.id === targetId
+            ? {
+                ...c,
+                messages: [
+                  ...c.messages,
+                  {
+                    role: 'assistant',
+                    content: data.answer || 'No response received from backend.',
+                  },
+                ],
+              }
+            : c
+        )
+      );
+    } catch {
+      setBackendOnline(false);
+      setChats((prev) =>
+        prev.map((c) =>
+          c.id === targetId
+            ? {
+                ...c,
+                messages: [
+                  ...c.messages,
+                  {
+                    role: 'assistant',
+                    content:
+                      'Sorry, I could not reach the backend server. Please verify the FastAPI server is running.',
+                  },
+                ],
+              }
+            : c
+        )
+      );
     } finally {
       setSending(false);
     }
@@ -102,166 +133,125 @@ export default function App() {
   }
 
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <div className="brand">
-          <span>AIFolio</span>
-          <span className="brand-badge">AI Portfolio</span>
+    <div className="chatgpt-layout">
+      <aside className={`sidebar ${sidebarOpen ? 'open' : 'closed'}`}>
+        <div className="sidebar-top">
+          <button
+            type="button"
+            className="new-chat-btn"
+            onClick={handleNewChat}
+            disabled={sending}
+          >
+            <span>+</span>
+            <span>New Chat</span>
+          </button>
         </div>
-        <div className="status-pill">
-          <span className={`status-dot ${resumeError ? 'offline' : ''}`} />
-          <span>{resumeError ? 'Backend Offline' : 'AI Connected'}</span>
-        </div>
-      </header>
 
-      <main className="layout-grid">
-        <section className="portfolio-col">
-          {loadingResume && (
-            <div className="card loading-box">
-              Parsing candidate resume with AI...
+        <div className="chat-history">
+          <div className="history-label">Conversations</div>
+          {chats.map((chat) => (
+            <button
+              key={chat.id}
+              type="button"
+              className={`history-item ${chat.id === activeChat.id ? 'active' : ''}`}
+              onClick={() => setActiveChatId(chat.id)}
+            >
+              {chat.title}
+            </button>
+          ))}
+        </div>
+
+        <div className="sidebar-bottom">
+          <a
+            href={`${API_BASE}/resume/download`}
+            download="Aditya_Srivastav_Resume.pdf"
+            className="download-resume-btn"
+          >
+            <span>Download Resume (PDF)</span>
+          </a>
+        </div>
+      </aside>
+
+      <div className="chatgpt-shell">
+        <header className="chatgpt-header">
+          <div className="header-left">
+            <button
+              type="button"
+              className="sidebar-toggle"
+              onClick={() => setSidebarOpen((v) => !v)}
+              aria-label="Toggle sidebar"
+            >
+              ☰
+            </button>
+            <div className="brand">
+              <span>AIFolio</span>
+              <span className="brand-badge">AI Portfolio</span>
+            </div>
+          </div>
+          <div className="status-pill">
+            <span className={`status-dot ${backendOnline ? '' : 'offline'}`} />
+            <span>{backendOnline ? 'AI Connected' : 'Backend Offline'}</span>
+          </div>
+        </header>
+
+        <main className="chatgpt-main">
+          {activeChat.messages.length === 0 ? (
+            <div className="empty-state">
+              <h1>Ask anything about the candidate</h1>
+              <p>
+                Interactive AI portfolio grounded strictly in the attached resume.
+              </p>
+              <div className="suggestions-grid">
+                {SUGGESTED_QUESTIONS.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    className="suggestion-card"
+                    onClick={() => sendQuestion(q)}
+                    disabled={sending}
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="thread">
+              {activeChat.messages.map((msg, idx) => (
+                <div key={idx} className={`msg-row ${msg.role}`}>
+                  <div className={`msg-bubble ${msg.role}`}>{msg.content}</div>
+                </div>
+              ))}
+              {sending && (
+                <div className="msg-row assistant">
+                  <div className="msg-bubble assistant thinking">Thinking...</div>
+                </div>
+              )}
+              <div ref={chatEndRef} />
             </div>
           )}
+        </main>
 
-          {resumeError && <div className="card error-box">{resumeError}</div>}
-
-          {resume && (
-            <>
-              <div className="card">
-                <h1 className="hero-name">{resume.name || 'Candidate Portfolio'}</h1>
-                <div className="hero-meta">
-                  {resume.email && <span>Email: {resume.email}</span>}
-                  {resume.phone && <span>Phone: {resume.phone}</span>}
-                  {resume.total_experience_years !== null &&
-                    resume.total_experience_years !== undefined && (
-                      <span>Experience: {resume.total_experience_years} yrs</span>
-                    )}
-                </div>
-              </div>
-
-              {resume.skills?.length > 0 && (
-                <div className="card">
-                  <h2 className="section-title">Skills</h2>
-                  <div className="skills-wrap">
-                    {resume.skills.map((skill, idx) => (
-                      <span key={idx} className="skill-pill">
-                        {skill}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {resume.experiences?.length > 0 && (
-                <div className="card">
-                  <h2 className="section-title">Experience</h2>
-                  <div className="exp-list">
-                    {resume.experiences.map((exp, idx) => (
-                      <div key={idx} className="exp-item">
-                        <div className="exp-header">
-                          <div>
-                            <span className="exp-role">{exp.role || 'Role'}</span>
-                            {exp.company && (
-                              <span className="exp-company"> @ {exp.company}</span>
-                            )}
-                          </div>
-                          {exp.duration && (
-                            <span className="exp-duration">{exp.duration}</span>
-                          )}
-                        </div>
-                        {exp.description && (
-                          <p className="exp-desc">{exp.description}</p>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {resume.projects?.length > 0 && (
-                <div className="card">
-                  <h2 className="section-title">Projects</h2>
-                  <ul className="simple-list">
-                    {resume.projects.map((proj, idx) => (
-                      <li key={idx}>{proj}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {resume.education?.length > 0 && (
-                <div className="card">
-                  <h2 className="section-title">Education</h2>
-                  <ul className="simple-list">
-                    {resume.education.map((edu, idx) => (
-                      <li key={idx}>{edu}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {resume.certifications?.length > 0 && (
-                <div className="card">
-                  <h2 className="section-title">Certifications</h2>
-                  <ul className="simple-list">
-                    {resume.certifications.map((cert, idx) => (
-                      <li key={idx}>{cert}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </>
-          )}
-        </section>
-
-        <aside className="card chat-card">
-          <div className="chat-header">
-            <h2>Ask AI About Candidate</h2>
-            <p>Answers are grounded strictly in the attached resume.</p>
-          </div>
-
-          <div className="chat-messages">
-            {messages.map((msg, idx) => (
-              <div key={idx} className={`msg ${msg.role}`}>
-                {msg.content}
-              </div>
-            ))}
-            {sending && <div className="msg assistant">Thinking...</div>}
-            <div ref={chatEndRef} />
-          </div>
-
-          <div className="suggestions">
-            {SUGGESTED_QUESTIONS.map((q) => (
-              <button
-                key={q}
-                type="button"
-                className="suggestion-btn"
-                onClick={() => sendQuestion(q)}
-                disabled={sending}
-              >
-                {q}
-              </button>
-            ))}
-          </div>
-
-          <form className="chat-form" onSubmit={handleSubmit}>
+        <footer className="chatgpt-footer">
+          <form className="composer" onSubmit={handleSubmit}>
             <input
               type="text"
-              className="chat-input"
-              placeholder="Ask a recruiter question..."
+              className="composer-input"
+              placeholder="Message AIFolio..."
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               disabled={sending}
             />
             <button
               type="submit"
-              className="chat-send"
+              className="composer-send"
               disabled={sending || !question.trim()}
             >
               Send
             </button>
           </form>
-        </aside>
-      </main>
+        </footer>
+      </div>
     </div>
   );
 }

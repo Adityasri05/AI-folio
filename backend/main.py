@@ -7,6 +7,7 @@ from groq import Groq
 from pydantic import BaseModel, Field
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from pypdf import PdfReader
 import json
 
@@ -80,6 +81,8 @@ say
 4. Be professional.
 
 5. Answer as if HR is interviewing this candidate.
+
+6. Only give answer of the question which is asked, do not add more information/details instead of asked question.
 """
 
     response = client.chat.completions.create(
@@ -193,6 +196,15 @@ def home():
 def get_resume():
     resume = get_parsed_resume()
     return resume.model_dump()
+
+@app.get("/resume/download")
+def download_resume():
+    pdf_path = Path(__file__).parent / "my_resume.pdf"
+    return FileResponse(
+        path=pdf_path,
+        media_type="application/pdf",
+        filename="Aditya_Srivastav_Resume.pdf"
+    )
 
 @app.post("/chat")
 def chat(request: ChatRequest):
